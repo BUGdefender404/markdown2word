@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var elInput, elPreview, elStatus, elCount, elBtnDownload, elFile, elBtnSample, elBtnClear;
+  var elInput, elPreview, elStatus, elCount, elBtnDownload, elFile, elBtnSample, elBtnClear, elBtnCopy;
   var conv, previewMd, previewTimer;
 
   var SAMPLE = [
@@ -133,6 +133,69 @@
     }
   }
 
+  /* ---------------- 复制富文本 ---------------- */
+
+  // 把预览结果打包为带样式的 HTML：Word 粘贴后公式转原生公式、表格/代码带样式
+  function buildCopyHtml() {
+    var css = [
+      'body{font-family:"Microsoft YaHei","Segoe UI",Calibri,sans-serif;font-size:11pt;line-height:1.6;color:#1f2328;}',
+      'p{margin:6pt 0;}',
+      'h1,h2,h3,h4,h5,h6{margin:12pt 0 5pt;line-height:1.35;}',
+      'h1{font-size:17pt;}h2{font-size:14pt;}h3{font-size:12.5pt;}h4,h5,h6{font-size:11.5pt;}',
+      'table{border-collapse:collapse;margin:8pt 0;}',
+      'th,td{border:0.75pt solid #8a90a0;padding:4pt 9pt;}',
+      'th{background:#f2f3f7;font-weight:bold;}',
+      'pre{background:#f6f7fa;padding:8pt 10pt;}',
+      'pre,code{font-family:Consolas,"Microsoft YaHei",monospace;font-size:10pt;}',
+      'blockquote{margin:6pt 0;padding:3pt 12pt;border-left:3pt solid #c7cbe0;color:#57606a;}',
+      '.mblock{text-align:center;margin:8pt 0;}'
+    ].join('');
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + css +
+      '</style></head><body>' + elPreview.innerHTML + '</body></html>';
+  }
+
+  async function writeClipboard(html, plain) {
+    // 优先走异步剪贴板 API（text/html + text/plain 双格式）
+    try {
+      if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([plain], { type: 'text/plain' })
+        })]);
+        return true;
+      }
+    } catch (e) { /* 降级 */ }
+    // 回退：选中预览 DOM 用 execCommand 复制（同样带富文本）
+    try {
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      var range = document.createRange();
+      range.selectNodeContents(elPreview);
+      sel.addRange(range);
+      var ok = document.execCommand('copy');
+      sel.removeAllRanges();
+      if (ok) return true;
+    } catch (e) { /* 再降级 */ }
+    // 最后回退：纯文本
+    try { await navigator.clipboard.writeText(plain); return true; } catch (e) { return false; }
+  }
+
+  function flashCopyButton() {
+    elBtnCopy.textContent = '✓ 已复制';
+    elBtnCopy.classList.add('ok');
+    setTimeout(function () {
+      elBtnCopy.textContent = '复制';
+      elBtnCopy.classList.remove('ok');
+    }, 1600);
+  }
+
+  async function onCopy() {
+    if (!elInput.value.trim()) { status('warn', '请先粘贴 Markdown 内容，再复制。'); return; }
+    var ok = await writeClipboard(buildCopyHtml(), elInput.value);
+    if (ok) flashCopyButton();
+    else status('err', '❌ 复制失败：请手动选中右侧预览内容后 Ctrl+C。');
+  }
+
   /* ---------------- 下载 docx ---------------- */
 
   function firstHeading(text) {
@@ -224,12 +287,23 @@
     elFile = $('file');
     elBtnSample = $('btn-sample');
     elBtnClear = $('btn-clear');
+    elBtnCopy = $('btn-copy');
 
     try { getConverter(); previewMd = buildPreviewMd(); }
     catch (e) { status('err', '转换库加载失败：' + e.message); return; }
 
     elBtnDownload.addEventListener('click', onDownload);
+    elBtnCopy.addEventListener('click', onCopy);
     elFile.addEventListener('change', onFile);
+
+    // 全局快捷键：Ctrl+Shift+C 复制预览内容
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyC') {
+        e.preventDefault();
+        onCopy();
+      }
+    });
+
     elBtnSample.addEventListener('click', function () {
       elInput.value = SAMPLE;
       updatePreview();
